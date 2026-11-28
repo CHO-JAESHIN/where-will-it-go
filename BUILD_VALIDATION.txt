@@ -1,0 +1,10 @@
+﻿빌드 기록: 2026-11-28
+
+결과: 성공
+컴파일러: Windows .NET Framework csc.exe
+출력: 별도 검증 경로에서 만든 뒤 공개 패키지 release 폴더로 복사
+원본 embedded resources:
+- WhereWillItGo.Script: 03A152447AAD33D38140072EB3C75AEEACB079A36238C58FAED4E1EF5EE1329F
+- WhereWillItGo.Icon: D7FD2C5C2B3145D3EABC656841774B1F9B378E84A4287BB8C392C4D61E16EAB1
+재빌드 결과에 든 두 리소스의 해시가 원본 EXE와 일치함.
+실행 검증: 하지 않음
