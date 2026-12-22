@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         제미나이 이미지 골라 원본 받기 (자동 별 제거)
 // @namespace    https://jaeshin.local/gemini-batch-dl
-// @version      2.3.1
-// @description  gemini.google.com에서 원하는 이미지를 골라 진짜 [••• → 다운로드] 2K 원본을 순차 저장합니다. (우상단 좌표 탐색 + TrustedHTML 안전 + GitHub 자동 업데이트)
+// @version      2.3.2
+// @description  gemini.google.com에서 원하는 이미지를 골라 진짜 [••• → 다운로드] 2K 원본을 순차 저장합니다. (샌드박스 MouseEvent 수정 + 우상단 좌표 탐색 + TrustedHTML 안전)
 // @updateURL    https://raw.githubusercontent.com/CHO-JAESHIN/where-will-it-go/main/userscripts/gemini-batch-dl.user.js
 // @downloadURL  https://raw.githubusercontent.com/CHO-JAESHIN/where-will-it-go/main/userscripts/gemini-batch-dl.user.js
 // @match        https://gemini.google.com/*
@@ -15,7 +15,7 @@
   'use strict';
   if (document.getElementById('gbd-fab')) return;
 
-  const VERSION = '2.3.1';
+  const VERSION = '2.3.2';
   const STORAGE_KEY = 'gbd_downloaded_keys_v1';
 
   const readStoredArray = () => {
@@ -94,18 +94,22 @@
     const opts = {
       bubbles: true,
       cancelable: true,
-      view: window,
-      clientX: cx,
-      clientY: cy
+      clientX: Number.isFinite(cx) ? cx : 0,
+      clientY: Number.isFinite(cy) ? cy : 0
     };
-    try {
-      target.dispatchEvent(new PointerEvent('pointerenter', opts));
-      target.dispatchEvent(new PointerEvent('pointerover', opts));
-      target.dispatchEvent(new PointerEvent('pointermove', opts));
-    } catch (_) {}
-    target.dispatchEvent(new MouseEvent('mouseenter', opts));
-    target.dispatchEvent(new MouseEvent('mouseover', opts));
-    target.dispatchEvent(new MouseEvent('mousemove', opts));
+    const fire = (Ctor, type) => {
+      try {
+        target.dispatchEvent(new Ctor(type, opts));
+      } catch (_) {}
+    };
+    if (typeof PointerEvent === 'function') {
+      fire(PointerEvent, 'pointerenter');
+      fire(PointerEvent, 'pointerover');
+      fire(PointerEvent, 'pointermove');
+    }
+    fire(MouseEvent, 'mouseenter');
+    fire(MouseEvent, 'mouseover');
+    fire(MouseEvent, 'mousemove');
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
