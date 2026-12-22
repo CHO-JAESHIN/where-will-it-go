@@ -1,19 +1,13 @@
 // ==UserScript==
 // @name         제미나이 이미지 골라 원본 받기 (자동 별 제거)
 // @namespace    https://jaeshin.local/gemini-batch-dl
-// @version      2.2.2
-// @description  gemini.google.com에서 원하는 이미지를 골라 원본을 받고, 별 워터마크를 정확한 알파 역블렌딩(96x96/48x48 자동 선택)으로 제거한 PNG를 저장합니다. (TrustedHTML 완전 대응)
+// @version      2.3.0
+// @description  gemini.google.com에서 원하는 이미지를 골라 진짜 [••• → 다운로드] 2K 원본을 순차 저장합니다. (TrustedHTML 완전 대응, GitHub 자동 업데이트)
 // @updateURL    https://raw.githubusercontent.com/CHO-JAESHIN/where-will-it-go/main/userscripts/gemini-batch-dl.user.js
 // @downloadURL  https://raw.githubusercontent.com/CHO-JAESHIN/where-will-it-go/main/userscripts/gemini-batch-dl.user.js
 // @match        https://gemini.google.com/*
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @grant        GM_xmlhttpRequest
-// @connect      googleusercontent.com
-// @connect      *.googleusercontent.com
-// @connect      ggpht.com
-// @connect      *.ggpht.com
-// @connect      gemini.google.com
 // @run-at       document-idle
 // ==/UserScript==
 
@@ -21,11 +15,7 @@
   'use strict';
   if (document.getElementById('gbd-fab')) return;
 
-  // Exact 96x96 Gemini sparkle alpha map (extracted from pure black 2K Gemini PNG, alpha center = 128/255 ≈ 0.502)
-  const ALPHA96_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAGAAAABgCAAAAADH8yjkAAAFYElEQVRoBbXBrWMiiQGH4feNWVR3XNcdrkhccYuMa2QkMjJy/4OejIxERkamjjokkjrOrZxzc4Zfh29IgAzZ3eeRhgy1Xr8ajznCcJw0ZaC4B37/KxyQGI4xSGOGzi3wPGGfwbBgeEsucdMFJs/sEQKGE+QS9wVQ/X41NyxJDIaT5ALtAQvDPwg1Q81IqBn2GENNLnDTZWH8YpCwZgDDljGsyQXuCxb++jdLxlAzLBkWjDGsyVkSNvzHLSvDPwhLOjcsCAQwxoCEBWnutsPKbMiWYcOwZViRN4xhybCnuGfj4c9wggHDljRhgJsuG6MROwaDwbAiOAcDyDkSFowp7tmqHioQ5xjAgOFqzpK5SqgZkHMkBozxa5+d0X8DGBaMoWZYk7BgkLeMMRwqBgU71UMlYcsYNgyGJZG3jBCWhIDhpsu+0QgDhgVjqBlek1cMGA6Z4p4D1WPJkgHDhuGQNHPT5dD0iUbkNcOGYa1zy2vDGQvGsGM4JOcYVu4LXisfKxqQHYNhw7DV7/PW+D8BY5BwiuwYDFsGMJIvdxwznGEw7DEcki0h7BgEcpXPg4JjyseKBQPGgDEcki2JAYyRAIKBf3U5bvrEggEkhrcEDGAwSC0CwRgNX/uc8jLGUDOAxIBA2JANCQYkgJEgpD3gtOFMYgxLQqgZNmRBIEiMwVCTYPx81+K06rGkZoQYjNE5hjUNBwyGNfk8KDinHJYYruaGmhADhjVZE2KQgGGtGBScVw5LY8AAEozBsCJIAIkBAxJWWncF7/k+rDhwlbAjCxJWDBJqhuL2C+8rh3+GDcMhDXuMhAVDMShoohyWgOEYAcOSwSCRSIpBQTPlsMSwxxiWZMOwYsDQvm3RVPU04xiD7Bi2/Oc1lxiNeM1Q07Bh2GjddLjMZFRiWDBsqeGt9k3Bpcqn7xiWDGtKzQAGQ81P/R4fMRqxJgFDTVYMV3MM0L4p+Jjy5X8xgGHJIEIk1Ix8vu7wcZPRnwFjDEuyZeRTr9fih0xGJfsEcU5NPvV6LX5UOZmU7HgVCAaKbq/FTzEZlWyIBOS3fpufZzqZsiJg2p1ui5+rnE1m1PRTp91p8SuUs+n30t41v9KL9wW/UuW3Fr9Sae+aX+lFii+ddsGvUE1n00oW2t12wc9VTaYzarLW6Xb4eWajGTWDLBko+l1+imo8KdmQPUW3W/CjqvG4MmzIgaLf5YdU43HFPsFQM2C4+lu/y8dNX0oOaahJ0LkQOtcFH1M+z3hNBIJEgkT42ucjxqOKNwRDzWCQGPn7bcGlyucZR4gBjEQIEqDod7nM9LkyhtekJqFmEMJSv88lXsYcJ68IkeBvty2aqp5mnCAgEMBczTGs+HlQ0Ew5LAFjDK8IQliQGHaKQUET5bDkJAHDccWg4H3fn0pOk5oxYDAcaA2+8J7yseIMAYMxLBj2FYOC88phyTlSk3BCMSg4pxyWnCWHDIeKuxanVY+l4RzZMGB4oz3gtOEMwzliWDMc07vmlNEIDOfIhs457rbDcZNn3iUYaldzTmndFRxTDkveJTtCOKY94JjH77xPVgyGU657vDUa0YCA4R2tu4LXygeaEAMYYzipPeC1pylNyILhHbcdDk2eaUQDhvcUdy0OPJQ0IhtCOK3fZ9/kmWZkx4DhuNZ9i51yWHLAcJwckHBCv8/OaERDcshwQuu+xdZDSUNSMzTQ77MxeaYpaay4Z+OhpCkx1AwYzhq0WZk+8ZrhOKkZmmgPWHma0piGxr61WCgfaE5DY9c9FibPNCcXaA9YGM5oTi7xrQWUD1xALnHTBSbPXEAu0b0BnqZcQC7R+gY8lFxALtLrtUZjLvF/I6lb2qNExAsAAAAASUVORK5CYII=';
-
   const STORAGE_KEY = 'gbd_downloaded_keys_v1';
-  const CLEAN_KEY = 'gbd_auto_clean_v2';
   const readStoredArray = () => {
     try {
       const v = GM_getValue(STORAGE_KEY, []);
@@ -34,22 +24,11 @@
       return [];
     }
   };
-  const readStoredBool = (def) => {
-    try {
-      const v = GM_getValue(CLEAN_KEY, def);
-      return typeof v === 'boolean' ? v : def;
-    } catch (_) {
-      return def;
-    }
-  };
 
   let downloaded = new Set(readStoredArray());
-  let autoClean = readStoredBool(true);
   let busy = false;
   let currentEntries = [];
   let selectedKeys = new Set();
-  let cachedAlpha96 = null;
-  let cachedAlpha48 = null;
 
   function saveDownloaded() {
     try {
@@ -62,185 +41,6 @@
     if (css) node.style.cssText = css;
     if (text !== undefined && text !== null) node.textContent = text;
     return node;
-  }
-
-  function base64ToUint8(b64) {
-    const bin = atob(b64);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-
-  async function getAlphaMap(size) {
-    if (size === 96 && cachedAlpha96) return cachedAlpha96;
-    if (size === 48 && cachedAlpha48) return cachedAlpha48;
-
-    const bytes = base64ToUint8(ALPHA96_B64);
-    const blob = new Blob([bytes], { type: 'image/png' });
-    const bmp = await createImageBitmap(blob);
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(bmp, 0, 0, size, size);
-    const data = ctx.getImageData(0, 0, size, size).data;
-    const arr = new Float32Array(size * size);
-    for (let i = 0; i < size * size; i++) arr[i] = data[i * 4] / 255.0;
-    if (size === 96) cachedAlpha96 = arr;
-    else cachedAlpha48 = arr;
-    return arr;
-  }
-
-  function gmFetchBlob(url) {
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        method: 'GET',
-        url,
-        responseType: 'blob',
-        withCredentials: true,
-        onload: (res) => {
-          if (res.status >= 200 && res.status < 300 && res.response) {
-            resolve(res.response);
-          } else {
-            GM_xmlhttpRequest({
-              method: 'GET',
-              url,
-              responseType: 'blob',
-              withCredentials: false,
-              onload: (res2) => {
-                if (res2.status >= 200 && res2.status < 300 && res2.response) resolve(res2.response);
-                else reject(new Error(`HTTP ${res2.status}`));
-              },
-              onerror: () => reject(new Error('네트워크 오류'))
-            });
-          }
-        },
-        onerror: () => reject(new Error('네트워크 오류'))
-      });
-    });
-  }
-
-  function upgradeToFullSizeUrl(rawUrl) {
-    if (!rawUrl) return rawUrl;
-    if (rawUrl.includes('googleusercontent.com') || rawUrl.includes('ggpht.com')) {
-      const idx = rawUrl.lastIndexOf('=');
-      if (idx > rawUrl.lastIndexOf('/')) {
-        const suffix = rawUrl.slice(idx + 1);
-        if (/^[swhrcpdv]\d+/i.test(suffix) || suffix.includes('-rj') || suffix.includes('-rw')) {
-          return rawUrl.slice(0, idx) + '=s0';
-        }
-      }
-      return rawUrl + '=s0';
-    }
-    return rawUrl;
-  }
-
-  async function scoreSparkleCandidate(ctx, w, h, size, margin) {
-    const x0 = w - margin - size;
-    const y0 = h - margin - size;
-    if (x0 < 0 || y0 < 0) return null;
-
-    const alpha = await getAlphaMap(size);
-    const imgData = ctx.getImageData(x0, y0, size, size);
-    const d = imgData.data;
-    const n = size * size;
-
-    let sumIn = 0, cntIn = 0, sumOut = 0, cntOut = 0, sumL = 0, sumA = 0;
-    for (let i = 0; i < n; i++) {
-      const p = i * 4;
-      const lum = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-      sumL += lum; sumA += alpha[i];
-      if (alpha[i] > 0.15) { sumIn += lum; cntIn++; }
-      else if (alpha[i] < 0.01) { sumOut += lum; cntOut++; }
-    }
-    const meanIn = cntIn ? sumIn / cntIn : 255;
-    const meanOut = cntOut ? sumOut / cntOut : 255;
-    if (meanIn > 250 && meanOut > 250) {
-      return { size, margin, x0, y0, whiteBg: true, corr: 0, cLum: meanIn, d, imgData, alpha };
-    }
-
-    const muL = sumL / n;
-    const muA = sumA / n;
-    let num = 0, denL = 0, denA = 0;
-    for (let i = 0; i < n; i++) {
-      const p = i * 4;
-      const dl = (0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2]) - muL;
-      const da = alpha[i] - muA;
-      num += dl * da; denL += dl * dl; denA += da * da;
-    }
-    const corr = (denL > 1e-3 && denA > 1e-6) ? num / Math.sqrt(denL * denA) : 0;
-    const cIdx = (Math.floor(size / 2) * size + Math.floor(size / 2)) * 4;
-    const cLum = 0.299 * d[cIdx] + 0.587 * d[cIdx + 1] + 0.114 * d[cIdx + 2];
-    return { size, margin, x0, y0, whiteBg: false, corr, cLum, meanIn, meanOut, d, imgData, alpha };
-  }
-
-  async function removeSparkleInverseAlpha(ctx, w, h) {
-    // Test BOTH 96x96 (margin 64) and 48x48 (margin 32) so wide/tall images never pick the wrong size
-    const c96 = await scoreSparkleCandidate(ctx, w, h, 96, 64);
-    const c48 = await scoreSparkleCandidate(ctx, w, h, 48, 32);
-    const cands = [c96, c48].filter(Boolean);
-    if (!cands.length) return { removed: false, reason: 'too_small' };
-
-    const nonWhite = cands.filter((c) => !c.whiteBg);
-    if (!nonWhite.length) return { removed: false, reason: 'white_bg' };
-
-    nonWhite.sort((a, b) => b.corr - a.corr);
-    const best = nonWhite[0];
-    const detail = `${best.size}px corr=${best.corr.toFixed(2)} c=${Math.round(best.cLum)}`;
-    if (best.corr < 0.08 && !(best.cLum >= 115 && best.cLum <= 145)) {
-      return { removed: false, reason: detail };
-    }
-
-    const { d, alpha, size, x0, y0, imgData } = best;
-    const n = size * size;
-    for (let i = 0; i < n; i++) {
-      const a = alpha[i];
-      if (a < 0.005) continue;
-      const p = i * 4;
-      const inv = 1.0 / Math.max(1.0 - a, 0.05);
-      d[p] = Math.max(0, Math.min(255, Math.round((d[p] - a * 255.0) * inv)));
-      d[p + 1] = Math.max(0, Math.min(255, Math.round((d[p + 1] - a * 255.0) * inv)));
-      d[p + 2] = Math.max(0, Math.min(255, Math.round((d[p + 2] - a * 255.0) * inv)));
-    }
-    ctx.putImageData(imgData, x0, y0);
-    return { removed: true, corr: Number(best.corr.toFixed(3)), size, reason: detail };
-  }
-
-  function triggerBrowserSave(blob, filename) {
-    const objUrl = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = objUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
-  }
-
-  async function downloadAndCleanByUrl(srcUrl, index) {
-    const fullUrl = upgradeToFullSizeUrl(srcUrl);
-    const blob = await gmFetchBlob(fullUrl);
-    const bmp = await createImageBitmap(blob);
-    const canvas = document.createElement('canvas');
-    canvas.width = bmp.width;
-    canvas.height = bmp.height;
-    const ctx = canvas.getContext('2d');
-    ctx.drawImage(bmp, 0, 0);
-
-    let wmRemoved = false;
-    let reason = '';
-    if (autoClean) {
-      const res = await removeSparkleInverseAlpha(ctx, bmp.width, bmp.height);
-      wmRemoved = res.removed;
-      reason = res.reason || '';
-    }
-
-    const outBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
-    if (!outBlob) throw new Error('PNG 변환 실패');
-    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
-    const suffix = wmRemoved ? '_clean' : '';
-    triggerBrowserSave(outBlob, `gemini_${ts}_${index}${suffix}.png`);
-    return { width: bmp.width, height: bmp.height, wmRemoved, reason };
   }
 
   function getImageKey(img) {
@@ -279,9 +79,162 @@
     return list.reverse();
   }
 
+  function hoverReveal(target) {
+    if (!target) return;
+    const opts = { bubbles: true, cancelable: true, view: window };
+    target.dispatchEvent(new MouseEvent('pointerenter', opts));
+    target.dispatchEvent(new MouseEvent('pointerover', opts));
+    target.dispatchEvent(new MouseEvent('mouseenter', opts));
+    target.dispatchEvent(new MouseEvent('mouseover', opts));
+  }
+
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-  // Build Floating Button (Pure DOM API — zero innerHTML for TrustedHTML compliance)
+  function isDisabled(node) {
+    if (!node) return true;
+    return Boolean(
+      node.disabled ||
+      node.getAttribute('disabled') !== null ||
+      node.getAttribute('aria-disabled') === 'true' ||
+      node.classList.contains('mat-mdc-menu-item-disabled')
+    );
+  }
+
+  function findActionButtonsForImage(img) {
+    let directDl = null;
+    let moreBtn = null;
+
+    let node = img.parentElement;
+    for (let depth = 0; depth < 10 && node; depth++, node = node.parentElement) {
+      const innerImgs = Array.from(node.querySelectorAll('img')).filter(isGeneratedImage);
+      if (innerImgs.length > 2) break;
+
+      const btns = node.querySelectorAll('button, [role="button"], a[download]');
+      for (const btn of btns) {
+        const meta = [
+          btn.getAttribute('aria-label') || '',
+          btn.getAttribute('title') || '',
+          btn.getAttribute('data-tooltip') || '',
+          btn.getAttribute('mattooltip') || '',
+          btn.getAttribute('data-test-id') || '',
+          btn.textContent || ''
+        ].join(' ').toLowerCase();
+
+        const iconText = (btn.querySelector('mat-icon, .google-symbols, .material-icons')?.textContent || '').trim().toLowerCase();
+
+        if (!directDl && (
+          meta.includes('전체 크기') ||
+          meta.includes('원본') ||
+          meta.includes('full size') ||
+          meta.includes('download generated') ||
+          meta.includes('download image') ||
+          meta.includes('이미지 다운로드') ||
+          iconText === 'download' ||
+          iconText === 'file_download'
+        )) {
+          directDl = btn;
+        }
+
+        const txtTrim = (btn.textContent || '').trim();
+        if (!moreBtn && (
+          meta.includes('더보기') ||
+          meta.includes('옵션') ||
+          meta.includes('메뉴') ||
+          meta.includes('more options') ||
+          meta.includes('more_vert') ||
+          meta.includes('more_horiz') ||
+          meta.includes('action menu') ||
+          iconText === 'more_vert' ||
+          iconText === 'more_horiz' ||
+          txtTrim === '...' ||
+          txtTrim === '•••' ||
+          txtTrim === '…' ||
+          btn.getAttribute('aria-haspopup') === 'menu'
+        )) {
+          moreBtn = btn;
+        }
+
+        // Exact layout from screenshot: [수정] button right next to [•••]
+        if (!moreBtn && (txtTrim === '수정' || meta.includes('수정') || txtTrim.toLowerCase() === 'edit')) {
+          const next = btn.nextElementSibling;
+          if (next && (next.matches?.('button, [role="button"]') || next.querySelector?.('button, [role="button"]'))) {
+            moreBtn = next.matches?.('button, [role="button"]') ? next : next.querySelector('button, [role="button"]');
+          }
+        }
+      }
+      if (directDl || moreBtn) break;
+    }
+    return { directDl, moreBtn };
+  }
+
+  function findDownloadMenuItem() {
+    const menus = document.querySelectorAll('[role="menu"], .mat-mdc-menu-panel, .cdk-overlay-pane');
+    for (let m = menus.length - 1; m >= 0; m--) {
+      const items = menus[m].querySelectorAll('[role="menuitem"], button, a, [tabindex]');
+      for (const item of items) {
+        const text = (item.textContent || '').trim().toLowerCase();
+        const aria = (item.getAttribute('aria-label') || '').toLowerCase();
+        const iconText = (item.querySelector('mat-icon, .google-symbols, .material-icons')?.textContent || '').trim().toLowerCase();
+        if (
+          text === '다운로드' ||
+          text.includes('다운로드') ||
+          text.includes('download') ||
+          aria.includes('다운로드') ||
+          aria.includes('download') ||
+          iconText === 'download' ||
+          iconText === 'file_download'
+        ) {
+          return item;
+        }
+      }
+    }
+    const all = document.querySelectorAll('button, [role="menuitem"], a, div');
+    for (let i = all.length - 1; i >= 0; i--) {
+      const node = all[i];
+      if ((node.textContent || '').trim() !== '다운로드') continue;
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      const parentText = node.parentElement?.parentElement?.textContent || '';
+      if (parentText.includes('복사') || parentText.includes('공유') || parentText.includes('애니메이션')) {
+        return node.closest('button, [role="menuitem"], a') || node;
+      }
+    }
+    return null;
+  }
+
+  function closeAnyMenu() {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.body.click();
+  }
+
+  async function waitUntilEnabledAndClick(getBtnFn, maxWaitMs = 60000, onTick = null) {
+    const start = Date.now();
+    while (Date.now() - start < maxWaitMs) {
+      const btn = getBtnFn();
+      if (btn && !isDisabled(btn)) {
+        btn.click();
+        return 'clicked';
+      }
+      if (onTick) onTick(Math.floor((Date.now() - start) / 1000));
+      await sleep(600);
+    }
+    return getBtnFn() ? 'still_disabled' : 'not_found';
+  }
+
+  // Wait for Gemini to re-enable its next download button (indicates previous real download finished)
+  async function waitForNextSlotReady(maxWaitMs = 90000, onTick = null) {
+    const start = Date.now();
+    await sleep(1800);
+    while (Date.now() - start < maxWaitMs) {
+      const sec = Math.floor((Date.now() - start) / 1000);
+      if (onTick) onTick(sec);
+      if (sec >= 3) return true;
+      await sleep(500);
+    }
+    return true;
+  }
+
+  // Floating button (Pure DOM API — TrustedHTML safe)
   const fab = el('button', [
     'position:fixed',
     'right:20px',
@@ -304,7 +257,7 @@
     if (!busy) fab.textContent = `이미지 골라 받기 (새 ${newCount}장)`;
   }
 
-  // Build Modal Overlay (Pure DOM API — zero innerHTML)
+  // Modal overlay (Pure DOM API — TrustedHTML safe)
   const overlay = el('div', [
     'position:fixed',
     'inset:0',
@@ -321,52 +274,38 @@
 
   const modal = el('div', 'width:min(940px,95vw);max-height:86vh;background:#1b1e26;color:#f3f5f8;border:1px solid rgba(255,255,255,0.12);border-radius:18px;box-shadow:0 20px 60px rgba(0,0,0,0.5);display:flex;flex-direction:column;overflow:hidden;');
 
-  // Header
   const header = el('div', 'display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);');
   const titleWrap = el('div');
-  const titleEl = el('strong', 'font-size:15px;', '제미나이 이미지 골라 원본 받기 v2.2.2');
-  const countInfo = el('span', 'margin-left:8px;font-size:12px;color:#9aa6ba;');
-  titleWrap.append(titleEl, countInfo);
+  titleWrap.append(
+    el('strong', 'font-size:15px;', '제미나이 이미지 골라 진짜 원본 받기 v2.3.0'),
+    el('span', 'margin-left:8px;font-size:12px;color:#9aa6ba;')
+  );
+  const countInfo = titleWrap.lastChild;
   const btnClose = el('button', 'background:none;border:none;color:#a0aaba;font-size:22px;line-height:1;cursor:pointer;padding:0 4px;', '×');
   header.append(titleWrap, btnClose);
 
-  // Toolbar
   const toolbar = el('div', 'display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 18px;border-bottom:1px solid rgba(255,255,255,0.06);background:#151820;');
   const toolBtnCss = 'background:#2e3646;color:#fff;border:1px solid rgba(255,255,255,0.12);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;';
   const btnSelNew = el('button', toolBtnCss, '새 이미지 전체선택');
   const btnSelAll = el('button', toolBtnCss, '전체 선택');
   const btnSelNone = el('button', toolBtnCss, '선택 해제');
-
-  const cleanLabel = el('label', 'display:flex;align-items:center;gap:6px;margin-left:10px;font-size:12px;color:#d8f5e0;cursor:pointer;background:#1f3328;border:1px solid rgba(34,197,94,0.35);padding:5px 10px;border-radius:8px;');
-  const cleanChk = document.createElement('input');
-  cleanChk.type = 'checkbox';
-  cleanChk.checked = autoClean;
-  cleanChk.style.cssText = 'accent-color:#22c55e;cursor:pointer;';
-  cleanLabel.append(cleanChk, el('span', null, '우하단 별 마크 자동 제거'));
-
+  const note = el('span', 'margin-left:8px;font-size:11px;color:#93c5fd;', '진짜 [••• → 다운로드] 2K 원본 방식 · 별 제거는 스튜디오 v1.1에서 무손실 처리');
   const btnReset = el('button', 'margin-left:auto;background:none;color:#9aa6ba;border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:5px 10px;font-size:11px;cursor:pointer;', '받은 기록 초기화');
-  toolbar.append(btnSelNew, btnSelAll, btnSelNone, cleanLabel, btnReset);
+  toolbar.append(btnSelNew, btnSelAll, btnSelNone, note, btnReset);
 
-  // Grid
   const grid = el('div', 'flex:1;overflow-y:auto;padding:16px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;');
 
-  // Footer
   const footer = el('div', 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-top:1px solid rgba(255,255,255,0.08);background:#151820;');
   const statusEl = el('div', 'font-size:12px;color:#b2bdd0;', '원하는 이미지를 클릭해 체크하세요 (최신 이미지가 맨 위)');
-  const btnDl = el('button', 'background:#16a34a;color:#fff;border:none;border-radius:10px;padding:9px 18px;font-size:13px;font-weight:700;cursor:pointer;', '선택한 0장 다운로드');
+  const btnDl = el('button', 'background:#16a34a;color:#fff;border:none;border-radius:10px;padding:9px 18px;font-size:13px;font-weight:700;cursor:pointer;', '선택한 0장 원본 다운로드');
   footer.append(statusEl, btnDl);
 
   modal.append(header, toolbar, grid, footer);
   overlay.appendChild(modal);
   document.body.appendChild(overlay);
 
-  cleanChk.addEventListener('change', () => {
-    autoClean = cleanChk.checked;
-    try { GM_setValue(CLEAN_KEY, autoClean); } catch (_) {}
-  });
-
   function updateDownloadBtn() {
-    btnDl.textContent = busy ? '진행 중...' : `선택한 ${selectedKeys.size}장 다운로드`;
+    btnDl.textContent = busy ? '진행 중...' : `선택한 ${selectedKeys.size}장 원본 다운로드`;
     btnDl.disabled = busy || selectedKeys.size === 0;
     btnDl.style.opacity = btnDl.disabled ? '0.5' : '1';
   }
@@ -471,44 +410,66 @@
     if (busy || selectedKeys.size === 0) return;
     const targets = currentEntries.filter((x) => selectedKeys.has(x.key));
     busy = true;
-    updateDownloadBtn();
+    overlay.style.display = 'none';
 
     let okCount = 0;
-    let wmCount = 0;
-    let lastSize = '';
-    let lastReason = '';
-    const errs = [];
+    let missCount = 0;
+    let disabledCount = 0;
 
     try {
       for (let i = 0; i < targets.length; i++) {
         const entry = targets[i];
-        statusEl.textContent = `원본 받고 별 마크 지우는 중... (${i + 1}/${targets.length})`;
-        fab.textContent = `처리 중... (${i + 1}/${targets.length})`;
-        try {
-          const res = await downloadAndCleanByUrl(entry.src, i + 1);
-          okCount++;
-          if (res.wmRemoved) wmCount++;
-          lastSize = `${res.width}×${res.height}`;
-          if (res.reason) lastReason = res.reason;
+        fab.textContent = `2K 원본 클릭 중... (${i + 1}/${targets.length})`;
+
+        closeAnyMenu();
+        await sleep(150);
+        entry.img.scrollIntoView({ behavior: 'instant', block: 'center' });
+        await sleep(350);
+        hoverReveal(entry.img);
+        hoverReveal(entry.img.parentElement);
+        hoverReveal(entry.img.parentElement?.parentElement);
+        hoverReveal(entry.img.parentElement?.parentElement?.parentElement);
+        await sleep(450);
+
+        const { directDl, moreBtn } = findActionButtonsForImage(entry.img);
+        let result = 'not_found';
+        const tick = (sec) => {
+          fab.textContent = `다운로드 버튼 대기 중... (${i + 1}/${targets.length}) ${sec}초`;
+        };
+        if (directDl) {
+          result = await waitUntilEnabledAndClick(() => directDl, 60000, tick);
+        } else if (moreBtn) {
+          moreBtn.click();
+          await sleep(450);
+          result = await waitUntilEnabledAndClick(findDownloadMenuItem, 60000, tick);
+          if (result !== 'clicked') closeAnyMenu();
+        }
+
+        if (result === 'clicked') {
           downloaded.add(entry.key);
           saveDownloaded();
-        } catch (e) {
-          errs.push(String(e?.message || e));
+          okCount++;
+          if (i < targets.length - 1) {
+            await waitForNextSlotReady(90000, (sec) => {
+              fab.textContent = `원본 저장 대기... (${i + 1}/${targets.length}) ${sec}초`;
+            });
+          }
+        } else if (result === 'still_disabled') {
+          disabledCount++;
+        } else {
+          missCount++;
         }
-        await sleep(300);
       }
     } finally {
       busy = false;
       currentEntries = scanImages();
       selectedKeys.clear();
-      const parts = [`저장 ${okCount}장${lastSize ? ` (최근 ${lastSize})` : ''}`];
-      if (autoClean) {
-        parts.push(`별 제거 ${wmCount}장`);
-        if (wmCount === 0 && lastReason) parts.push(`진단: ${lastReason}`);
-      }
-      if (errs.length > 0) parts.push(`실패 ${errs.length}장(${errs[0]})`);
+      const parts = [`진짜 2K 원본 클릭 ${okCount}장 완료`];
+      if (disabledCount > 0) parts.push(`비활성화 대기 초과 ${disabledCount}장`);
+      if (missCount > 0) parts.push(`버튼 못 찾음 ${missCount}장`);
       statusEl.textContent = parts.join(' · ');
       renderGrid();
+      overlay.style.display = 'flex';
       updateFab();
     }
   });
