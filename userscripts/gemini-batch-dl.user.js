@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         제미나이 이미지 골라 원본 받기 (자동 별 제거)
 // @namespace    https://jaeshin.local/gemini-batch-dl
-// @version      2.3.0
-// @description  gemini.google.com에서 원하는 이미지를 골라 진짜 [••• → 다운로드] 2K 원본을 순차 저장합니다. (TrustedHTML 완전 대응, GitHub 자동 업데이트)
+// @version      2.3.1
+// @description  gemini.google.com에서 원하는 이미지를 골라 진짜 [••• → 다운로드] 2K 원본을 순차 저장합니다. (우상단 좌표 탐색 + TrustedHTML 안전 + GitHub 자동 업데이트)
 // @updateURL    https://raw.githubusercontent.com/CHO-JAESHIN/where-will-it-go/main/userscripts/gemini-batch-dl.user.js
 // @downloadURL  https://raw.githubusercontent.com/CHO-JAESHIN/where-will-it-go/main/userscripts/gemini-batch-dl.user.js
 // @match        https://gemini.google.com/*
@@ -15,7 +15,9 @@
   'use strict';
   if (document.getElementById('gbd-fab')) return;
 
+  const VERSION = '2.3.1';
   const STORAGE_KEY = 'gbd_downloaded_keys_v1';
+
   const readStoredArray = () => {
     try {
       const v = GM_getValue(STORAGE_KEY, []);
@@ -46,6 +48,14 @@
   function getImageKey(img) {
     const src = img.currentSrc || img.src || '';
     return src ? src.slice(-160) : null;
+  }
+
+  function isVisible(node) {
+    if (!node) return false;
+    const r = node.getBoundingClientRect();
+    if (r.width < 8 || r.height < 8) return false;
+    const cs = window.getComputedStyle(node);
+    return cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0';
   }
 
   function isGeneratedImage(img) {
@@ -79,13 +89,23 @@
     return list.reverse();
   }
 
-  function hoverReveal(target) {
+  function hoverReveal(target, cx, cy) {
     if (!target) return;
-    const opts = { bubbles: true, cancelable: true, view: window };
-    target.dispatchEvent(new MouseEvent('pointerenter', opts));
-    target.dispatchEvent(new MouseEvent('pointerover', opts));
+    const opts = {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: cx,
+      clientY: cy
+    };
+    try {
+      target.dispatchEvent(new PointerEvent('pointerenter', opts));
+      target.dispatchEvent(new PointerEvent('pointerover', opts));
+      target.dispatchEvent(new PointerEvent('pointermove', opts));
+    } catch (_) {}
     target.dispatchEvent(new MouseEvent('mouseenter', opts));
     target.dispatchEvent(new MouseEvent('mouseover', opts));
+    target.dispatchEvent(new MouseEvent('mousemove', opts));
   }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -96,82 +116,178 @@
       node.disabled ||
       node.getAttribute('disabled') !== null ||
       node.getAttribute('aria-disabled') === 'true' ||
-      node.classList.contains('mat-mdc-menu-item-disabled')
+      node.classList?.contains('mat-mdc-menu-item-disabled')
     );
   }
 
+  function isScrollBottomButton(btn) {
+    const meta = [
+      btn.getAttribute('aria-label') || '',
+      btn.getAttribute('title') || '',
+      btn.getAttribute('mattooltip') || '',
+      btn.textContent || ''
+    ].join(' ').toLowerCase();
+    return (
+      meta.includes('맨 아래') ||
+      meta.includes('아래로') ||
+      meta.includes('scroll to bottom') ||
+      meta.includes('arrow_downward') ||
+      meta.includes('south')
+    );
+  }
+
+  function getBtnMeta(btn) {
+    return [
+      btn.getAttribute('aria-label') || '',
+      btn.getAttribute('title') || '',
+      btn.getAttribute('data-tooltip') || '',
+      btn.getAttribute('mattooltip') || '',
+      btn.getAttribute('data-test-id') || '',
+      btn.textContent || ''
+    ].join(' ').toLowerCase();
+  }
+
+  // Exact top-right [수정] [•••] finder using BOTH DOM ancestry AND on-screen geometry
   function findActionButtonsForImage(img) {
-    let directDl = null;
+    const imgRect = img.getBoundingClientRect();
     let moreBtn = null;
+    let directDl = null;
+    const candidatesTopRight = [];
 
-    let node = img.parentElement;
-    for (let depth = 0; depth < 10 && node; depth++, node = node.parentElement) {
-      const innerImgs = Array.from(node.querySelectorAll('img')).filter(isGeneratedImage);
-      if (innerImgs.length > 2) break;
+    // 1) Collect ALL visible clickable controls sitting over the image's top-right corner
+    const allBtns = document.querySelectorAll('button, [role="button"], a[download]');
+    for (const btn of allBtns) {
+      if (btn.id === 'gbd-fab' || btn.closest('#gbd-overlay')) continue;
+      if (!isVisible(btn)) continue;
+      const r = btn.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const inHoriz = cx >= imgRect.left + imgRect.width * 0.45 && cx <= imgRect.right + 16;
+      const inVert = cy >= imgRect.top - 16 && cy <= imgRect.top + Math.min(120, imgRect.height * 0.35);
+      if (inHoriz && inVert && r.width <= 140 && r.height <= 64) {
+        candidatesTopRight.push({ btn, r, cx, cy });
+      }
+    }
 
-      const btns = node.querySelectorAll('button, [role="button"], a[download]');
-      for (const btn of btns) {
-        const meta = [
-          btn.getAttribute('aria-label') || '',
-          btn.getAttribute('title') || '',
-          btn.getAttribute('data-tooltip') || '',
-          btn.getAttribute('mattooltip') || '',
-          btn.getAttribute('data-test-id') || '',
-          btn.textContent || ''
-        ].join(' ').toLowerCase();
+    // Sort left->right in the top-right cluster
+    candidatesTopRight.sort((a, b) => a.r.left - b.r.left);
 
-        const iconText = (btn.querySelector('mat-icon, .google-symbols, .material-icons')?.textContent || '').trim().toLowerCase();
+    for (const item of candidatesTopRight) {
+      const btn = item.btn;
+      const meta = getBtnMeta(btn);
+      const txtTrim = (btn.textContent || '').trim();
+      const iconText = (btn.querySelector('mat-icon, .google-symbols, .material-icons')?.textContent || '').trim().toLowerCase();
 
-        if (!directDl && (
-          meta.includes('전체 크기') ||
-          meta.includes('원본') ||
-          meta.includes('full size') ||
-          meta.includes('download generated') ||
-          meta.includes('download image') ||
-          meta.includes('이미지 다운로드') ||
-          iconText === 'download' ||
-          iconText === 'file_download'
-        )) {
-          directDl = btn;
-        }
+      if (!moreBtn && (
+        meta.includes('더보기') ||
+        meta.includes('옵션') ||
+        meta.includes('메뉴') ||
+        meta.includes('more options') ||
+        meta.includes('more_vert') ||
+        meta.includes('more_horiz') ||
+        meta.includes('action menu') ||
+        iconText === 'more_vert' ||
+        iconText === 'more_horiz' ||
+        txtTrim === '...' ||
+        txtTrim === '•••' ||
+        txtTrim === '…' ||
+        btn.getAttribute('aria-haspopup') === 'menu'
+      )) {
+        moreBtn = btn;
+      }
 
-        const txtTrim = (btn.textContent || '').trim();
-        if (!moreBtn && (
-          meta.includes('더보기') ||
-          meta.includes('옵션') ||
-          meta.includes('메뉴') ||
-          meta.includes('more options') ||
-          meta.includes('more_vert') ||
-          meta.includes('more_horiz') ||
-          meta.includes('action menu') ||
-          iconText === 'more_vert' ||
-          iconText === 'more_horiz' ||
-          txtTrim === '...' ||
-          txtTrim === '•••' ||
-          txtTrim === '…' ||
-          btn.getAttribute('aria-haspopup') === 'menu'
-        )) {
-          moreBtn = btn;
-        }
+      if (!directDl && !isScrollBottomButton(btn) && (
+        meta.includes('전체 크기') ||
+        meta.includes('원본') ||
+        meta.includes('full size') ||
+        meta.includes('download generated') ||
+        meta.includes('download image') ||
+        meta.includes('이미지 다운로드') ||
+        iconText === 'download' ||
+        iconText === 'file_download'
+      )) {
+        directDl = btn;
+      }
+    }
 
-        // Exact layout from screenshot: [수정] button right next to [•••]
-        if (!moreBtn && (txtTrim === '수정' || meta.includes('수정') || txtTrim.toLowerCase() === 'edit')) {
-          const next = btn.nextElementSibling;
-          if (next && (next.matches?.('button, [role="button"]') || next.querySelector?.('button, [role="button"]'))) {
-            moreBtn = next.matches?.('button, [role="button"]') ? next : next.querySelector('button, [role="button"]');
-          }
+    // If we saw [수정] / [Edit] in top-right, the button immediately to its right is [•••]
+    if (!moreBtn && candidatesTopRight.length >= 2) {
+      for (let i = 0; i < candidatesTopRight.length - 1; i++) {
+        const meta = getBtnMeta(candidatesTopRight[i].btn);
+        const txt = (candidatesTopRight[i].btn.textContent || '').trim().toLowerCase();
+        if (txt === '수정' || meta.includes('수정') || txt === 'edit' || meta.includes('edit')) {
+          moreBtn = candidatesTopRight[i + 1].btn;
+          break;
         }
       }
-      if (directDl || moreBtn) break;
     }
-    return { directDl, moreBtn };
+
+    // Geometric fallback: if there are 2+ buttons in the top-right corner over the image,
+    // pick the rightmost small/round button (matches [수정 | •••] layout even if labels change).
+    if (!moreBtn && candidatesTopRight.length >= 2) {
+      const last = candidatesTopRight[candidatesTopRight.length - 1];
+      if (!isScrollBottomButton(last.btn) && last.r.width <= 60) {
+        moreBtn = last.btn;
+      }
+    }
+
+    // 2) DOM ancestry fallback (in case button sits outside the bounding box)
+    if (!moreBtn && !directDl) {
+      let node = img.parentElement;
+      for (let depth = 0; depth < 12 && node; depth++, node = node.parentElement) {
+        const innerImgs = Array.from(node.querySelectorAll('img')).filter(isGeneratedImage);
+        if (innerImgs.length > 3) break;
+        const btns = node.querySelectorAll('button, [role="button"], a[download]');
+        for (const btn of btns) {
+          if (btn.id === 'gbd-fab' || btn.closest('#gbd-overlay')) continue;
+          if (!isVisible(btn) || isScrollBottomButton(btn)) continue;
+          const meta = getBtnMeta(btn);
+          const txtTrim = (btn.textContent || '').trim();
+          const iconText = (btn.querySelector('mat-icon, .google-symbols, .material-icons')?.textContent || '').trim().toLowerCase();
+
+          if (!moreBtn && (
+            meta.includes('더보기') ||
+            meta.includes('옵션') ||
+            meta.includes('more options') ||
+            meta.includes('more_vert') ||
+            meta.includes('more_horiz') ||
+            iconText === 'more_vert' ||
+            iconText === 'more_horiz' ||
+            txtTrim === '...' ||
+            txtTrim === '•••' ||
+            txtTrim === '…' ||
+            btn.getAttribute('aria-haspopup') === 'menu'
+          )) {
+            moreBtn = btn;
+          }
+
+          if (!directDl && (
+            meta.includes('전체 크기') ||
+            meta.includes('원본') ||
+            meta.includes('full size') ||
+            meta.includes('download generated') ||
+            meta.includes('download image') ||
+            meta.includes('이미지 다운로드') ||
+            iconText === 'download' ||
+            iconText === 'file_download'
+          )) {
+            directDl = btn;
+          }
+        }
+        if (moreBtn || directDl) break;
+      }
+    }
+
+    return { moreBtn, directDl, topRightCount: candidatesTopRight.length };
   }
 
   function findDownloadMenuItem() {
     const menus = document.querySelectorAll('[role="menu"], .mat-mdc-menu-panel, .cdk-overlay-pane');
     for (let m = menus.length - 1; m >= 0; m--) {
-      const items = menus[m].querySelectorAll('[role="menuitem"], button, a, [tabindex]');
+      if (!isVisible(menus[m])) continue;
+      const items = menus[m].querySelectorAll('[role="menuitem"], button, a, [tabindex], li');
       for (const item of items) {
+        if (!isVisible(item)) continue;
         const text = (item.textContent || '').trim().toLowerCase();
         const aria = (item.getAttribute('aria-label') || '').toLowerCase();
         const iconText = (item.querySelector('mat-icon, .google-symbols, .material-icons')?.textContent || '').trim().toLowerCase();
@@ -188,23 +304,27 @@
         }
       }
     }
-    const all = document.querySelectorAll('button, [role="menuitem"], a, div');
+
+    // Fallback: match visible popup item near 복사 / 공유 / 애니메이션 적용
+    const all = document.querySelectorAll('button, [role="menuitem"], a, div, span');
     for (let i = all.length - 1; i >= 0; i--) {
       const node = all[i];
-      if ((node.textContent || '').trim() !== '다운로드') continue;
-      const rect = node.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) continue;
-      const parentText = node.parentElement?.parentElement?.textContent || '';
-      if (parentText.includes('복사') || parentText.includes('공유') || parentText.includes('애니메이션')) {
+      if (node.closest('#gbd-overlay')) continue;
+      const txt = (node.textContent || '').trim();
+      if (txt !== '다운로드' && txt.toLowerCase() !== 'download') continue;
+      if (!isVisible(node)) continue;
+      const parentText = (node.parentElement?.parentElement?.textContent || '') + (node.parentElement?.parentElement?.parentElement?.textContent || '');
+      if (parentText.includes('복사') || parentText.includes('공유') || parentText.includes('애니메이션') || parentText.includes('Copy') || parentText.includes('Share')) {
         return node.closest('button, [role="menuitem"], a') || node;
       }
     }
     return null;
   }
 
+  // Only press Escape — do NOT click document.body (body click clears Gemini hover/overlay!)
   function closeAnyMenu() {
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    document.body.click();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true, cancelable: true }));
   }
 
   async function waitUntilEnabledAndClick(getBtnFn, maxWaitMs = 60000, onTick = null) {
@@ -221,7 +341,6 @@
     return getBtnFn() ? 'still_disabled' : 'not_found';
   }
 
-  // Wait for Gemini to re-enable its next download button (indicates previous real download finished)
   async function waitForNextSlotReady(maxWaitMs = 90000, onTick = null) {
     const start = Date.now();
     await sleep(1800);
@@ -277,7 +396,7 @@
   const header = el('div', 'display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);');
   const titleWrap = el('div');
   titleWrap.append(
-    el('strong', 'font-size:15px;', '제미나이 이미지 골라 진짜 원본 받기 v2.3.0'),
+    el('strong', 'font-size:15px;', `제미나이 이미지 골라 진짜 원본 받기 v${VERSION}`),
     el('span', 'margin-left:8px;font-size:12px;color:#9aa6ba;')
   );
   const countInfo = titleWrap.lastChild;
@@ -289,15 +408,15 @@
   const btnSelNew = el('button', toolBtnCss, '새 이미지 전체선택');
   const btnSelAll = el('button', toolBtnCss, '전체 선택');
   const btnSelNone = el('button', toolBtnCss, '선택 해제');
-  const note = el('span', 'margin-left:8px;font-size:11px;color:#93c5fd;', '진짜 [••• → 다운로드] 2K 원본 방식 · 별 제거는 스튜디오 v1.1에서 무손실 처리');
+  const note = el('span', 'margin-left:8px;font-size:11px;color:#93c5fd;', '진짜 [••• → 다운로드] 2K 원본 방식 · 별 제거는 스튜디오 v1.1');
   const btnReset = el('button', 'margin-left:auto;background:none;color:#9aa6ba;border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:5px 10px;font-size:11px;cursor:pointer;', '받은 기록 초기화');
   toolbar.append(btnSelNew, btnSelAll, btnSelNone, note, btnReset);
 
   const grid = el('div', 'flex:1;overflow-y:auto;padding:16px 18px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px;');
 
   const footer = el('div', 'display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-top:1px solid rgba(255,255,255,0.08);background:#151820;');
-  const statusEl = el('div', 'font-size:12px;color:#b2bdd0;', '원하는 이미지를 클릭해 체크하세요 (최신 이미지가 맨 위)');
-  const btnDl = el('button', 'background:#16a34a;color:#fff;border:none;border-radius:10px;padding:9px 18px;font-size:13px;font-weight:700;cursor:pointer;', '선택한 0장 원본 다운로드');
+  const statusEl = el('div', 'font-size:12px;color:#b2bdd0;line-height:1.4;', '원하는 이미지를 클릭해 체크하세요 (최신 이미지가 맨 위)');
+  const btnDl = el('button', 'background:#16a34a;color:#fff;border:none;border-radius:10px;padding:9px 18px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;', '선택한 0장 원본 다운로드');
   footer.append(statusEl, btnDl);
 
   modal.append(header, toolbar, grid, footer);
@@ -415,34 +534,51 @@
     let okCount = 0;
     let missCount = 0;
     let disabledCount = 0;
+    let lastReason = '';
 
     try {
       for (let i = 0; i < targets.length; i++) {
         const entry = targets[i];
-        fab.textContent = `2K 원본 클릭 중... (${i + 1}/${targets.length})`;
+        fab.textContent = `2K 원본 찾는 중... (${i + 1}/${targets.length})`;
 
         closeAnyMenu();
         await sleep(150);
         entry.img.scrollIntoView({ behavior: 'instant', block: 'center' });
-        await sleep(350);
-        hoverReveal(entry.img);
-        hoverReveal(entry.img.parentElement);
-        hoverReveal(entry.img.parentElement?.parentElement);
-        hoverReveal(entry.img.parentElement?.parentElement?.parentElement);
-        await sleep(450);
+        await sleep(400);
 
-        const { directDl, moreBtn } = findActionButtonsForImage(entry.img);
+        const r = entry.img.getBoundingClientRect();
+        const cx = r.left + r.width * 0.85;
+        const cy = r.top + Math.min(40, r.height * 0.2);
+
+        // Reveal hover buttons cleanly over top-right corner
+        hoverReveal(entry.img, cx, cy);
+        hoverReveal(entry.img.parentElement, cx, cy);
+        hoverReveal(entry.img.parentElement?.parentElement, cx, cy);
+        hoverReveal(entry.img.parentElement?.parentElement?.parentElement, cx, cy);
+        await sleep(550);
+
+        const { moreBtn, directDl, topRightCount } = findActionButtonsForImage(entry.img);
         let result = 'not_found';
         const tick = (sec) => {
-          fab.textContent = `다운로드 버튼 대기 중... (${i + 1}/${targets.length}) ${sec}초`;
+          fab.textContent = `다운로드 대기 중... (${i + 1}/${targets.length}) ${sec}초`;
         };
-        if (directDl) {
-          result = await waitUntilEnabledAndClick(() => directDl, 60000, tick);
-        } else if (moreBtn) {
+
+        // Prefer [••• → 다운로드] exact flow from Gemini UI
+        if (moreBtn) {
           moreBtn.click();
-          await sleep(450);
+          await sleep(500);
           result = await waitUntilEnabledAndClick(findDownloadMenuItem, 60000, tick);
-          if (result !== 'clicked') closeAnyMenu();
+          if (result !== 'clicked') {
+            lastReason = result === 'still_disabled'
+              ? `메뉴의 [다운로드] 비활성화 대기 초과`
+              : `••• 메뉴는 열었지만 [다운로드] 항목 못 찾음`;
+            closeAnyMenu();
+          }
+        } else if (directDl) {
+          result = await waitUntilEnabledAndClick(() => directDl, 60000, tick);
+          if (result !== 'clicked') lastReason = `직접 다운로드 버튼 ${result}`;
+        } else {
+          lastReason = `우상단 ••• 버튼 못 찾음 (우상단 버튼 감지 ${topRightCount}개)`;
         }
 
         if (result === 'clicked') {
@@ -460,13 +596,16 @@
           missCount++;
         }
       }
+    } catch (err) {
+      lastReason = `오류: ${err?.message || String(err)}`;
     } finally {
       busy = false;
       currentEntries = scanImages();
       selectedKeys.clear();
       const parts = [`진짜 2K 원본 클릭 ${okCount}장 완료`];
-      if (disabledCount > 0) parts.push(`비활성화 대기 초과 ${disabledCount}장`);
-      if (missCount > 0) parts.push(`버튼 못 찾음 ${missCount}장`);
+      if (disabledCount > 0) parts.push(`비활성화 초과 ${disabledCount}장`);
+      if (missCount > 0) parts.push(`못 찾음 ${missCount}장`);
+      if (lastReason) parts.push(`사유: ${lastReason}`);
       statusEl.textContent = parts.join(' · ');
       renderGrid();
       overlay.style.display = 'flex';
