@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         제미나이 이미지 골라 원본 받기 (자동 별 제거)
 // @namespace    https://jaeshin.local/gemini-batch-dl
-// @version      2.2.1
-// @description  gemini.google.com에서 원하는 이미지를 골라 원본을 받고, 별 워터마크를 정확한 96x96 알파 역블렌딩으로 제거한 PNG를 저장합니다. (TrustedHTML 완전 대응)
+// @version      2.2.2
+// @description  gemini.google.com에서 원하는 이미지를 골라 원본을 받고, 별 워터마크를 정확한 알파 역블렌딩(96x96/48x48 자동 선택)으로 제거한 PNG를 저장합니다. (TrustedHTML 완전 대응)
 // @updateURL    https://raw.githubusercontent.com/CHO-JAESHIN/where-will-it-go/main/userscripts/gemini-batch-dl.user.js
 // @downloadURL  https://raw.githubusercontent.com/CHO-JAESHIN/where-will-it-go/main/userscripts/gemini-batch-dl.user.js
 // @match        https://gemini.google.com/*
@@ -135,13 +135,10 @@
     return rawUrl;
   }
 
-  async function removeSparkleInverseAlpha(ctx, w, h) {
-    const isLarge = w > 1024 && h > 1024;
-    const size = isLarge ? 96 : 48;
-    const margin = isLarge ? 64 : 32;
+  async function scoreSparkleCandidate(ctx, w, h, size, margin) {
     const x0 = w - margin - size;
     const y0 = h - margin - size;
-    if (x0 < 0 || y0 < 0) return { removed: false, reason: 'too_small' };
+    if (x0 < 0 || y0 < 0) return null;
 
     const alpha = await getAlphaMap(size);
     const imgData = ctx.getImageData(x0, y0, size, size);
@@ -158,7 +155,9 @@
     }
     const meanIn = cntIn ? sumIn / cntIn : 255;
     const meanOut = cntOut ? sumOut / cntOut : 255;
-    if (meanIn > 250 && meanOut > 250) return { removed: false, reason: 'white_bg' };
+    if (meanIn > 250 && meanOut > 250) {
+      return { size, margin, x0, y0, whiteBg: true, corr: 0, cLum: meanIn, d, imgData, alpha };
+    }
 
     const muL = sumL / n;
     const muA = sumA / n;
@@ -172,10 +171,28 @@
     const corr = (denL > 1e-3 && denA > 1e-6) ? num / Math.sqrt(denL * denA) : 0;
     const cIdx = (Math.floor(size / 2) * size + Math.floor(size / 2)) * 4;
     const cLum = 0.299 * d[cIdx] + 0.587 * d[cIdx + 1] + 0.114 * d[cIdx + 2];
-    if (corr < 0.15 && !(cLum >= 115 && cLum <= 145)) {
-      return { removed: false, reason: `no_star(corr=${corr.toFixed(2)})` };
+    return { size, margin, x0, y0, whiteBg: false, corr, cLum, meanIn, meanOut, d, imgData, alpha };
+  }
+
+  async function removeSparkleInverseAlpha(ctx, w, h) {
+    // Test BOTH 96x96 (margin 64) and 48x48 (margin 32) so wide/tall images never pick the wrong size
+    const c96 = await scoreSparkleCandidate(ctx, w, h, 96, 64);
+    const c48 = await scoreSparkleCandidate(ctx, w, h, 48, 32);
+    const cands = [c96, c48].filter(Boolean);
+    if (!cands.length) return { removed: false, reason: 'too_small' };
+
+    const nonWhite = cands.filter((c) => !c.whiteBg);
+    if (!nonWhite.length) return { removed: false, reason: 'white_bg' };
+
+    nonWhite.sort((a, b) => b.corr - a.corr);
+    const best = nonWhite[0];
+    const detail = `${best.size}px corr=${best.corr.toFixed(2)} c=${Math.round(best.cLum)}`;
+    if (best.corr < 0.08 && !(best.cLum >= 115 && best.cLum <= 145)) {
+      return { removed: false, reason: detail };
     }
 
+    const { d, alpha, size, x0, y0, imgData } = best;
+    const n = size * size;
     for (let i = 0; i < n; i++) {
       const a = alpha[i];
       if (a < 0.005) continue;
@@ -186,7 +203,7 @@
       d[p + 2] = Math.max(0, Math.min(255, Math.round((d[p + 2] - a * 255.0) * inv)));
     }
     ctx.putImageData(imgData, x0, y0);
-    return { removed: true, corr: Number(corr.toFixed(3)) };
+    return { removed: true, corr: Number(best.corr.toFixed(3)), size, reason: detail };
   }
 
   function triggerBrowserSave(blob, filename) {
@@ -307,7 +324,7 @@
   // Header
   const header = el('div', 'display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid rgba(255,255,255,0.08);');
   const titleWrap = el('div');
-  const titleEl = el('strong', 'font-size:15px;', '제미나이 이미지 골라 원본 받기 v2.2.1');
+  const titleEl = el('strong', 'font-size:15px;', '제미나이 이미지 골라 원본 받기 v2.2.2');
   const countInfo = el('span', 'margin-left:8px;font-size:12px;color:#9aa6ba;');
   titleWrap.append(titleEl, countInfo);
   const btnClose = el('button', 'background:none;border:none;color:#a0aaba;font-size:22px;line-height:1;cursor:pointer;padding:0 4px;', '×');
@@ -459,6 +476,7 @@
     let okCount = 0;
     let wmCount = 0;
     let lastSize = '';
+    let lastReason = '';
     const errs = [];
 
     try {
@@ -471,6 +489,7 @@
           okCount++;
           if (res.wmRemoved) wmCount++;
           lastSize = `${res.width}×${res.height}`;
+          if (res.reason) lastReason = res.reason;
           downloaded.add(entry.key);
           saveDownloaded();
         } catch (e) {
@@ -483,7 +502,10 @@
       currentEntries = scanImages();
       selectedKeys.clear();
       const parts = [`저장 ${okCount}장${lastSize ? ` (최근 ${lastSize})` : ''}`];
-      if (autoClean) parts.push(`별 제거 ${wmCount}장`);
+      if (autoClean) {
+        parts.push(`별 제거 ${wmCount}장`);
+        if (wmCount === 0 && lastReason) parts.push(`진단: ${lastReason}`);
+      }
       if (errs.length > 0) parts.push(`실패 ${errs.length}장(${errs[0]})`);
       statusEl.textContent = parts.join(' · ');
       renderGrid();
